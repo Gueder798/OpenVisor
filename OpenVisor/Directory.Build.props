@@ -1,0 +1,19 @@
+<Project>
+	<PropertyGroup>
+		<Version Condition="'$(Version)' == ''">0.0.1</Version>
+	</PropertyGroup>
+
+	<Target Name="SetVersionFromGitTag"
+			BeforeTargets="BeforeBuild;BeforePack"
+			Condition="'$(Version)' == '0.0.1'">
+		<Exec Command="git describe --tags --exact-match --match [0-9]*.[0-9]*.[0-9]* HEAD"
+			  ConsoleToMSBuild="true"
+			  IgnoreExitCode="true">
+			<Output TaskParameter="ConsoleOutput" PropertyName="GitExactTag" />
+		</Exec>
+
+		<PropertyGroup Condition="'$(GitExactTag)' != ''">
+			<Version>$(GitExactTag.Trim())</Version>
+		</PropertyGroup>
+	</Target>
+</Project>

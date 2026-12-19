@@ -1,0 +1,493 @@
+﻿<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:OpenVisor.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
+        xmlns:ic="using:OpenVisor.Controls"
+        xmlns:inking="using:Gueder798.Inking"
+        xmlns:cam="using:OpenVisor.Services"
+        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        x:Class="OpenVisor.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/icon.ico"
+        Title="OpenVisor"
+        WindowState="FullScreen"
+        Background="#1E1E1E">
+
+    <Design.DataContext>
+        <vm:MainViewModel />
+    </Design.DataContext>
+
+    <Window.Styles>
+        <!-- ★ 关闭时位移 16px，与右 margin 一致，避免抽屉飘出窗口右边界 -->
+        <Style Selector="Border#RightBottomDrawer">
+            <Setter Property="Opacity" Value="0"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="RenderTransform" Value="translateX(16px)"/>
+        </Style>
+        <Style Selector="Border#RightBottomDrawer.open">
+            <Setter Property="Opacity" Value="1"/>
+            <Setter Property="IsHitTestVisible" Value="True"/>
+            <Setter Property="RenderTransform" Value="translateX(0px)"/>
+        </Style>
+
+        <!-- ★ 右下角悬浮按钮：使用系统浮窗背景（尺寸在实例上绑定到中间 CommandBar 高度） -->
+        <Style Selector="Border.fab">
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="ClipToBounds" Value="True"/>
+            <Setter Property="Background" Value="{DynamicResource FlyoutPresenterBackground}"/>
+            <Setter Property="BoxShadow" Value="0 4 12 0 #40000000"/>
+        </Style>
+        <Style Selector="Border.fab > ui|FACommandBarButton">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+        </Style>
+    </Window.Styles>
+
+    <!-- ★ 根容器裁剪：任何超出窗口边界的部分（窄窗口抽屉、动画位移、阴影）都被裁掉 -->
+    <Grid ClipToBounds="True">
+                <Panel x:Name="BackgroundImageRoot" ClipToBounds="True" Background="Transparent">
+            <Panel x:Name="BackgroundImage" ClipToBounds="True"
+                   Background="Transparent"
+                   RenderTransformOrigin="0,0">
+                <Image x:Name="PreviewImageControl"
+                       Source="{Binding PreviewImage}"
+                       Stretch="Uniform"
+                       IsVisible="{Binding IsShowingPreview}"/>
+
+                <Image x:Name="SelectedImageControl"
+                       Source="{Binding SelectedImage}"
+                       Stretch="Uniform"
+                       IsVisible="{Binding SelectedCapture, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            </Panel>
+        </Panel>
+
+                        <Grid x:Name="InkContainer"
+              Background="Transparent"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              ClipToBounds="False"/>
+
+        <!-- 浮动 CommandBar（加了 x:Name，供右下角 FAB 绑定高度） -->
+        <Border x:Name="MainCommandBarBorder"
+                ZIndex="100"
+                Margin="0,0,0,6"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                CornerRadius="8"
+                ClipToBounds="True"
+                Background="{DynamicResource FlyoutPresenterBackground}">
+            <ui:FACommandBar IsDynamicOverflowEnabled="True"
+                             Background="Transparent"
+                             HorizontalAlignment="Center"
+                             DefaultLabelPosition="Bottom"
+                             IsOpen="True">
+                <ui:FACommandBar.PrimaryCommands>
+                    <ui:FACommandBarToggleButton Label="移动" IconSource="{ic:FI HandLeft20Filled}"
+                             IsChecked="{Binding IsMoveChecked, Mode=TwoWay}"
+                             Click="OnToolToggleClicked"/>
+                    <ui:FACommandBarToggleButton Label="批注" IconSource="{ic:FI Pen20Filled}"
+                             IsChecked="{Binding IsAnnotateChecked, Mode=TwoWay}"
+                             Click="OnToolToggleClicked"
+                             x:Name="AnnotateButton"/>
+                    <ui:FACommandBarToggleButton Label="橡皮" IconSource="{ic:FI Eraser20Filled}"
+                             IsChecked="{Binding IsEraserChecked, Mode=TwoWay}"
+                             Click="OnToolToggleClicked" x:Name="EraserButton"/>
+                    <ui:FACommandBarSeparator/>
+                    <ui:FACommandBarButton Label="拍照" IconSource="{ic:FI Camera20Filled}"
+                                           Command="{Binding CaptureFrameCommand}" IsEnabled="{Binding CanCapture}"/>
+                    <ui:FACommandBarButton Label="设置"
+                       IconSource="{ic:FI Settings20Filled}"
+                       x:Name="SettingsButton"
+                       Command="{Binding ToggleSettingsCommand}"/>
+                </ui:FACommandBar.PrimaryCommands>
+            </ui:FACommandBar>
+        </Border>
+
+        <!-- ★ 右侧统一布局：抽屉在上，按钮在下，天然错开不重合 -->
+        <Grid ZIndex="200"
+              HorizontalAlignment="Right"
+              VerticalAlignment="Stretch"
+              Margin="0,0,16,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Border x:Name="RightBottomDrawer"
+                    Grid.Row="0"
+                    Classes.open="{Binding IsDrawerOpen}"
+                    Width="320"
+                    Margin="0,16,0,8"
+                    CornerRadius="12"
+                    Background="{DynamicResource FlyoutPresenterBackground}"
+                    BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+                    BorderThickness="1"
+                    BoxShadow="0 4 16 0 #40000000"
+                    ClipToBounds="True">
+
+                <Border.Transitions>
+                    <Transitions>
+                        <DoubleTransition Property="Opacity" Duration="0:0:0.2"/>
+                        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.25"/>
+                    </Transitions>
+                </Border.Transitions>
+
+                <ScrollViewer x:Name="DrawerScroll"
+                              VerticalScrollBarVisibility="Auto"
+                              Margin="16"
+                              Padding="0,0,4,0">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="拍照历史" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+
+                        <ListBox x:Name="CaptureList"
+                                 ItemsSource="{Binding Captures}"
+                                 SelectedItem="{Binding SelectedCapture, Mode=TwoWay}"
+                                 IsVisible="{Binding HasCapturedImage}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel/>
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:CaptureItem">
+                                    <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,4">
+                                        <Border Grid.Column="0" Width="32" Height="32" CornerRadius="16"
+                                                Background="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+                                                VerticalAlignment="Top" Margin="0,4,10,0">
+                                            <TextBlock Text="{Binding Index}"
+                                                       Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
+                                                       FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1" Spacing="4">
+                                            <Border CornerRadius="8" ClipToBounds="True"
+                                                    Background="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+                                                    MinHeight="120">
+                                                <Image Source="{Binding Image}" Stretch="Uniform"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding ShortId}"
+                                                       Foreground="{DynamicResource SystemControlHighlightAccentBrush}"
+                                                       FontSize="10" FontFamily="Consolas, Menlo, monospace"/>
+                                            <TextBlock Text="{Binding FilePath}"
+                                                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                                                       FontSize="10" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock Text="点击底部工具栏中的“拍照”按钮截取当前画面"
+                                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding !HasCapturedImage}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 右下角开关按钮（尺寸绑定到中间 CommandBar 的高度） -->
+            <Panel Grid.Row="1"
+                   HorizontalAlignment="Right"
+                   Margin="0,0,0,6">
+                <Border Classes="fab"
+                        Width="{Binding #MainCommandBarBorder.Bounds.Height}"
+                        Height="{Binding #MainCommandBarBorder.Bounds.Height}"
+                        IsVisible="{Binding !IsDrawerOpen}">
+                    <ui:FACommandBarButton IconSource="{ic:FI PanelRight20Filled}"
+                                           Command="{Binding ToggleDrawerCommand}"
+                                           ToolTip.Tip="打开工具面板"
+                                           Label="展开"/>
+                </Border>
+                <Border Classes="fab"
+                        Width="{Binding #MainCommandBarBorder.Bounds.Height}"
+                        Height="{Binding #MainCommandBarBorder.Bounds.Height}"
+                        IsVisible="{Binding IsDrawerOpen}">
+                    <ui:FACommandBarButton IconSource="{ic:FI PanelRightContract20Filled}"
+                                           Command="{Binding ToggleDrawerCommand}"
+                                           ToolTip.Tip="收起工具面板"
+                                           Label="收起"/>
+                </Border>
+            </Panel>
+        </Grid>
+
+        <!-- 颜色与粗细 Popup -->
+        <Popup x:Name="ColorPopup"
+               IsOpen="{Binding IsColorPopupOpen, Mode=TwoWay}"
+               PlacementTarget="{Binding #AnnotateButton}"
+               Placement="Top"
+               VerticalOffset="-8"
+               IsLightDismissEnabled="True">
+            <Border Background="{DynamicResource FlyoutPresenterBackground}"
+                    BorderBrush="{DynamicResource FlyoutBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8" Padding="12"
+                    BoxShadow="0 4 16 0 #40000000">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+
+                    <!-- ★ 粗细选择区 -->
+                    <StackPanel Orientation="Vertical" Spacing="4" VerticalAlignment="Center">
+                        <StackPanel.Styles>
+                            <Style Selector="RadioButton.thickness">
+                                <Setter Property="Width" Value="32"/>
+                                <Setter Property="Height" Value="32"/>
+                                <Setter Property="Template">
+                                    <ControlTemplate>
+                                        <Border BorderBrush="Transparent" BorderThickness="2" CornerRadius="16" Background="Transparent">
+                                            <ContentPresenter Content="{TemplateBinding Content}"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </Setter>
+                            </Style>
+                            <Style Selector="RadioButton.thickness:pointerover /template/ Border">
+                                <Setter Property="Background" Value="#22FFFFFF"/>
+                            </Style>
+                            <Style Selector="RadioButton.thickness:checked /template/ Border">
+                                <Setter Property="BorderBrush" Value="{DynamicResource SystemControlHighlightAccentBrush}"/>
+                            </Style>
+                        </StackPanel.Styles>
+
+                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="2" IsChecked="True" Click="OnThicknessSelected">
+                            <Ellipse Width="6" Height="6" Fill="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+                        </RadioButton>
+                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="4" Click="OnThicknessSelected">
+                            <Ellipse Width="12" Height="12" Fill="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+                        </RadioButton>
+                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="8" Click="OnThicknessSelected">
+                            <Ellipse Width="18" Height="18" Fill="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+                        </RadioButton>
+                    </StackPanel>
+
+                    <Rectangle Width="1" Fill="{DynamicResource SystemControlForegroundBaseLowBrush}" VerticalAlignment="Stretch" Margin="4,0"/>
+
+                    <!-- ★ 颜色选择区 -->
+                    <UniformGrid Columns="4" Rows="3" ColumnSpacing="2" RowSpacing="2">
+                        <UniformGrid.Styles>
+                            <Style Selector="RadioButton.color">
+                                <Setter Property="Width" Value="48"/>
+                                <Setter Property="Height" Value="32"/>
+                                <Setter Property="Template">
+                                    <ControlTemplate>
+                                        <Border Background="{TemplateBinding Background}" CornerRadius="2" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1">
+                                            <Grid>
+                                                <TextBlock Text="✓" Foreground="White" FontWeight="Bold" FontSize="16"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           IsVisible="False" Name="PART_CheckMark">
+                                                    <TextBlock.Effect>
+                                                        <DropShadowEffect Color="Black" BlurRadius="3" Opacity="0.6" OffsetX="0" OffsetY="1"/>
+                                                    </TextBlock.Effect>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
+                                    </ControlTemplate>
+                                </Setter>
+                            </Style>
+
+                            <Style Selector="RadioButton.color:checked /template/ TextBlock#PART_CheckMark">
+                                <Setter Property="IsVisible" Value="True"/>
+                            </Style>
+                        </UniformGrid.Styles>
+
+                        <RadioButton Classes="color" Background="#FF0000" GroupName="InkColors" Click="OnColorSelected" IsChecked="True">
+                            <RadioButton.Tag><SolidColorBrush Color="#FF0000"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#000000" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#000000"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#FF8C00" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#FF8C00"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#FFD700" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#FFD700"/></RadioButton.Tag>
+                        </RadioButton>
+
+                        <RadioButton Classes="color" Background="#2F2B7B" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#2F2B7B"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#0078D7" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#0078D7"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#1B5E20" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#1B5E20"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#66BB6A" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#66BB6A"/></RadioButton.Tag>
+                        </RadioButton>
+
+                        <RadioButton Classes="color" Background="#FF00FF" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#FF00FF"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#008080" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#008080"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#808080" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#808080"/></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton Classes="color" Background="#FFFFFF" GroupName="InkColors" Click="OnColorSelected">
+                            <RadioButton.Tag><SolidColorBrush Color="#FFFFFF"/></RadioButton.Tag>
+                        </RadioButton>
+                    </UniformGrid>
+
+                </StackPanel>
+            </Border>
+        </Popup>
+
+
+                <!-- ★ 橡皮擦操作 Popup -->
+        <Popup x:Name="EraserPopup"
+               IsOpen="{Binding IsEraserPopupOpen, Mode=TwoWay}"
+               PlacementTarget="{Binding #EraserButton}"
+               Placement="Top"
+               VerticalOffset="-8"
+               IsLightDismissEnabled="True">
+            <Border Background="{DynamicResource FlyoutPresenterBackground}"
+                    BorderBrush="{DynamicResource FlyoutBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8" Padding="16,12"
+                    BoxShadow="0 4 16 0 #40000000"
+                    MinWidth="200">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="滑动到底清除全部笔迹" 
+                               FontSize="12" 
+                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                               HorizontalAlignment="Center"/>
+                    <Slider x:Name="ClearSlider"
+                            Minimum="0" 
+                            Maximum="100" 
+                            Value="0"
+                            TickFrequency="100"
+                            ValueChanged="OnClearSliderValueChanged"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+        <!-- ★ 设置 Popup：摄像头选择（纯 VM 驱动） -->
+<Popup x:Name="SettingsPopup"
+       IsOpen="{Binding IsSettingsPopupOpen, Mode=TwoWay}"
+       PlacementTarget="{Binding #SettingsButton}"
+       Placement="Top"
+       VerticalOffset="-8"
+       IsLightDismissEnabled="True">
+    <Border Background="{DynamicResource FlyoutPresenterBackground}"
+            BorderBrush="{DynamicResource FlyoutBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="8" Padding="12"
+            BoxShadow="0 4 16 0 #40000000">
+        <StackPanel Spacing="10" MinWidth="280">
+
+            <TextBlock Text="摄像头设置"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+
+            <TextBlock Text="选择用于拍照的摄像头"
+                       FontSize="12"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+            <ComboBox HorizontalAlignment="Stretch"
+                      PlaceholderText="未检测到摄像头"
+                      ItemsSource="{Binding Cameras}"
+                      SelectedItem="{Binding SelectedCamera, Mode=TwoWay}">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="cam:CameraInfo">
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding DeviceType}"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <TextBlock Text="{Binding CameraStatus}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Button Grid.Column="0"
+                        Content="刷新设备列表"
+                        HorizontalAlignment="Stretch"
+                        Command="{Binding RefreshCamerasCommand}"/>
+                <Button Grid.Column="1"
+                        Content="关闭"
+                        Command="{Binding ToggleSettingsCommand}"/>
+            </Grid>
+        </StackPanel>
+    </Border>
+</Popup>
+
+                <!-- ★ 左下角操作栏 -->
+        <Border x:Name="BottomLeftBar"
+                ZIndex="100"
+                Margin="16,0,0,6"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                CornerRadius="8"
+                ClipToBounds="True"
+                Background="{DynamicResource FlyoutPresenterBackground}"
+                BoxShadow="0 4 12 0 #40000000">
+            <StackPanel Orientation="Horizontal">
+                <ui:FACommandBarButton x:Name="MenuButton"
+                                       IconSource="{ic:FI LineHorizontal320Filled}"
+                                       Label="菜单"
+                                       Command="{Binding ToggleMenuPopupCommand}"/>
+                <ui:FACommandBarButton x:Name="MinimizeButton"
+                                       IconSource="{ic:FI Subtract20Filled}"
+                                       Label="最小化"
+                                       Click="OnMinimizeClicked"/>
+            </StackPanel>
+        </Border>
+
+        <!-- ★ 左下角菜单 Popup -->
+                <!-- ★ 左下角菜单 Popup -->
+        <Popup x:Name="MenuPopup"
+               IsOpen="{Binding IsMenuPopupOpen, Mode=TwoWay}"
+               PlacementTarget="{Binding #MenuButton}"
+               Placement="Top"
+               VerticalOffset="-8"
+               IsLightDismissEnabled="True">
+            <Border Background="{DynamicResource FlyoutPresenterBackground}"
+                    BorderBrush="{DynamicResource FlyoutBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8" Padding="4"
+                    BoxShadow="0 4 16 0 #40000000">
+                <StackPanel Width="100">
+                    <Button Content="关于"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnAboutClicked"
+                            Background="Transparent"/>
+                    <!--<Button Content="神秘宝物"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnTreasureClicked"
+                            Background="Transparent"/> -->
+                    <!-- 神秘宝物暂不启用，启用时间待定 -->
+                    <Button Content="退出"
+                            Padding="12,8"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnExitClicked"
+                            Background="Transparent"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</Window>

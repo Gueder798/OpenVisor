@@ -1,0 +1,20 @@
+﻿<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="OpenVisor.App"
+             xmlns:local="using:OpenVisor"
+             xmlns:ui="using:FluentAvalonia.Styling"
+             RequestedThemeVariant="Default">
+             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.DataTemplates>
+        <local:ViewLocator />
+    </Application.DataTemplates>
+
+    <Application.Styles>
+        <FluentTheme/>
+        <!-- PreferUserAccentColor：使用 Windows 系统强调色（而非默认 SlateBlue），并随系统强调色变化自动更新。
+             明暗主题跟随系统由上方 RequestedThemeVariant="Default" 负责，无需 PreferSystemTheme。 -->
+        <ui:FluentAvaloniaTheme PreferUserAccentColor="True"/>
+    </Application.Styles>
+</Application>
