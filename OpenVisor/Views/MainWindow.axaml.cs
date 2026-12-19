@@ -201,6 +201,11 @@ public partial class MainWindow : Window
                     _logger.LogError(ex, "处理 NoCameraFoundMessage 时抛出异常");
                 }
             });
+
+        // ★ DataContext 在构造函数开头就已赋值，但那次变更发生时下面这行订阅还没执行，
+        //   通知会永久丢失，导致 PropertyChanged 从未订阅、画布从未初始化、模式切换失效。
+        //   所有字段就绪后在此显式同步一次；后续 DataContext 变化仍由事件处理器负责。
+        SyncDataContext();
     }
 
     /// <summary>窗口依赖属性发生变化时触发；当窗口回到 Normal 状态时强制恢复为全屏。</summary>
@@ -219,9 +224,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>DataContext 变化时退订旧 ViewModel、订阅新 ViewModel，并同步工具模式与当前画布。</summary>
-    private void OnDataContextChanged(object? sender, EventArgs e)
+    private void OnDataContextChanged(object? sender, EventArgs e) => SyncDataContext();
+
+    /// <summary>退订旧 ViewModel、订阅新 ViewModel，并同步工具模式与当前画布。</summary>
+    private void SyncDataContext()
     {
-        // ★ 先取消旧 VM 的订阅
+        // ★ 先取消旧 VM 的订阅（幂等：重复调用不会重复挂载处理器）
         _subscribedViewModel?.PropertyChanged -= OnViewModelPropertyChanged;
         _subscribedViewModel = null;
 
