@@ -10,9 +10,13 @@
 			  ConsoleToMSBuild="true"
 			  IgnoreExitCode="true">
 			<Output TaskParameter="ConsoleOutput" PropertyName="GitExactTag" />
+			<Output TaskParameter="ExitCode" PropertyName="GitDescribeExitCode" />
 		</Exec>
 
-		<PropertyGroup Condition="'$(GitExactTag)' != ''">
+		<!-- 仅当 git describe 成功（退出码 0）且确有输出时才采用 tag。
+		     无 tag / 非 git 仓库时 git 把 fatal 写到 stderr，ConsoleToMSBuild 会一并捕获，
+		     若不判断退出码就会把错误文本当成版本号，触发 NETSDK1018。 -->
+		<PropertyGroup Condition="'$(GitDescribeExitCode)' == '0' and '$(GitExactTag)' != ''">
 			<Version>$(GitExactTag.Trim())</Version>
 		</PropertyGroup>
 	</Target>

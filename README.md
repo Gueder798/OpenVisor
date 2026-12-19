@@ -69,7 +69,7 @@ dotnet run --project OpenVisor/OpenVisor.csproj -p:Version=1.0.0
 dotnet publish OpenVisor/OpenVisor.csproj -c Release -r win-x64 --self-contained -p:Version=1.0.0
 ```
 
-> 说明：`OpenVisor/Directory.Build.props` 中有一个从 git tag 读取版本号的构建目标（HEAD 恰好指向形如 `x.y.z` 的 tag 时自动采用该 tag）。若源码目录不是 git 仓库（没有 `.git`），该目标会把 git 的错误输出当作版本号，导致 `NETSDK1018` 构建失败；此时需如上所示显式传入 `-p:Version=...` 绕过。
+> 说明：`OpenVisor/Directory.Build.props` 中有一个从 git tag 读取版本号的构建目标（HEAD 恰好指向形如 `x.y.z` 的 tag 时自动采用该 tag）。该目标会检查 `git describe` 的退出码，无 tag 或非 git 仓库时安全回退到默认版本 `0.0.1`，不会因 git 的错误输出导致构建失败。因此上面的 `-p:Version=1.0.0` 只是示例，日常构建可省略。
 
 ## 发布流程
 
