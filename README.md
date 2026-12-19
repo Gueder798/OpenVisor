@@ -71,6 +71,47 @@ dotnet publish OpenVisor/OpenVisor.csproj -c Release -r win-x64 --self-contained
 
 > 说明：`OpenVisor/Directory.Build.props` 中有一个从 git tag 读取版本号的构建目标（HEAD 恰好指向形如 `x.y.z` 的 tag 时自动采用该 tag）。若源码目录不是 git 仓库（没有 `.git`），该目标会把 git 的错误输出当作版本号，导致 `NETSDK1018` 构建失败；此时需如上所示显式传入 `-p:Version=...` 绕过。
 
+## 发布流程
+
+推送 tag 即触发 `.github/workflows/release.yml`：自动编译 5 个平台 × 2 种部署形态，打包 zip，创建 GitHub Release 并全部上传。
+
+| 平台 | RID |
+| ---- | --- |
+| Windows x64 / x86 / ARM64 | `win-x64` / `win-x86` / `win-arm64` |
+| Linux x64 / ARM64 | `linux-x64` / `linux-arm64` |
+
+每种平台同时产出两套：
+
+- `self-contained`：自带 .NET 运行时，开箱即用，体积较大；
+- `framework-dependent`：需目标机器预装 .NET 10 运行时，体积小巧。
+
+安装包命名为 `OpenVisor-<版本>-<RID>-<形态>.zip`。
+
+```bash
+git tag 1.2.3          && git push origin 1.2.3           # 正式版
+git tag 1.2.3-beta.1   && git push origin 1.2.3-beta.1    # Pre-Release
+git tag 1.2.3-rc.2     && git push origin 1.2.3-rc.2      # Pre-Release
+```
+
+版本号由项目既有的 `Directory.Build.props`（`SetVersionFromGitTag`）从 tag 读取，workflow 不重复注入，因此 tag 需以数字开头（如 `1.2.3`，不支持 `v` 前缀）。tag 中含 `-beta.` 或 `-rc.` 会自动标记为 Pre-Release，不会挤占「最新版本」。
+
+### Changelog：零手写
+
+Release Notes 由 [git-cliff](https://git-cliff.org/) 按 **commit message 前缀**自动分组生成，配置在 `cliff.toml`。日常只需在开分支、提交时按约定写信息：
+
+| 前缀 | 分组 | 示例 |
+| ---- | ---- | ---- |
+| `feat:` | 🚀 新功能 | `feat: 拍照后支持撤销` |
+| `fix:` | 🐛 问题修复 | `fix: 修复切换摄像头崩溃` |
+| `perf:` | ⚡ 性能优化 | `perf: 降低预览帧延迟` |
+| `docs:` | 📚 文档 | `docs: 更新使用说明` |
+| `refactor:` / `style:` / `test:` / `chore:` / `ci:` / `build:` | 对应分组 | `chore: 升级 Avalonia` |
+| 其他写法 | 💼 其他变更 | 不丢信息，照常收录 |
+
+不用 Conventional Commit 的工具、不用打标签、不用维护 `CHANGELOG.md`——开分支、写完合并、推 tag，changelog 随 Release 一起生成。破坏性改动在信息体里带上 `BREAKING CHANGE:` 会自动加 `[**breaking**]` 标记。
+
+范围规则：正式版从**上一个正式版**算起（跳过中间的 beta/rc，内容完整）；预发布从上一个 tag 算起（只含本次增量）。
+
 ## 使用说明
 
 1. 启动后进入全屏界面，底部工具栏从左到右依次为：移动、批注、橡皮、拍照、设置。

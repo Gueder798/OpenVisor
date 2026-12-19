@@ -1,0 +1,140 @@
+name: Release
+
+# 推送任意 tag 即触发，例如：
+#   git tag 1.2.3          && git push origin 1.2.3           -> 正式 Release
+#   git tag 1.2.3-beta.1   && git push origin 1.2.3-beta.1    -> Pre-Release
+#   git tag 1.2.3-rc.2     && git push origin 1.2.3-rc.2      -> Pre-Release
+on:
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: write
+
+jobs:
+  # 版本校验 + changelog 生成，只跑一次，结果传给后面的 job。
+  prepare:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # tag 名必须符合项目版本约定；版本本身仍由 Directory.Build.props 读取。
+      - name: Verify tag and resolve prerelease flag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a valid version. Expected x.y.z / x.y.z-beta.n / x.y.z-rc.n (no 'v' prefix)"
+            exit 1
+          fi
+          PRERELEASE=false
+          if [[ "$TAG" =~ -(beta|rc)(\.|$) ]]; then
+            PRERELEASE=true
+            PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          else
+            PREV=$(git describe --tags --abbrev=0 --exclude='*-beta.*' --exclude='*-rc.*' "$TAG^" 2>/dev/null || true)
+          fi
+          if [[ -n "$PREV" ]]; then
+            echo "range=$PREV..$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "range=--current" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG, prerelease=$PRERELEASE, base=${PREV:-(none)}"
+
+      # 按 commit message 前缀生成 changelog，范围由 meta step 决定。
+      - name: Generate changelog
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --strip all ${{ steps.meta.outputs.range }}
+        env:
+          OUTPUT: CHANGELOG.md
+          GITHUB_REPO: ${{ github.repository }}
+
+      - name: Upload changelog
+        uses: actions/upload-artifact@v4
+        with:
+          name: changelog
+          path: CHANGELOG.md
+          if-no-files-found: error
+
+  # 5 个 RID × 2 种部署形态，并行编译打包；任一失败不会取消其他分支。
+  publish:
+    needs: prepare
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-x86, win-arm64, linux-x64, linux-arm64]
+        kind: [self-contained, framework-dependent]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # 不传 -p:Version，复用项目既有的 git tag 版本目标。
+      - name: Publish ${{ matrix.rid }} (${{ matrix.kind }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.kind }}" == "self-contained" ]]; then
+            SELF=true
+          else
+            SELF=false
+          fi
+          dotnet publish OpenVisor/OpenVisor.csproj \
+            -c Release \
+            -r "${{ matrix.rid }}" \
+            --self-contained "$SELF" \
+            -o "artifacts/${{ matrix.rid }}-${{ matrix.kind }}"
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          $name = "OpenVisor-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}-${{ matrix.kind }}.zip"
+          Compress-Archive -Path "artifacts/${{ matrix.rid }}-${{ matrix.kind }}/*" -DestinationPath "artifacts/$name" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.rid }}-${{ matrix.kind }}
+          path: artifacts/*.zip
+          if-no-files-found: error
+
+  # 全部平台成功后再创建 Release，挂载所有 zip 和 changelog。
+  release:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: OpenVisor ${{ needs.prepare.outputs.version }}
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          body_path: artifacts/CHANGELOG.md
+          files: artifacts/*.zip
+          fail_on_unmatched_files: true

@@ -1,0 +1,40 @@
+# git-cliff 配置：按 commit message 前缀分组生成 Release Notes。
+# 用法见 README「发布流程 / Changelog」章节。
+
+[changelog]
+header = ""
+body = """
+{% if version %}\
+## {{ version | trim_start_matches(pat="v") }}
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}\
+### {{ group | upper_first }}
+
+{% for commit in commits %}\
+- {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
+{% if commit.breaking %}[**breaking**] {% endif %}\
+{{ commit.message | upper_first }}
+{% endfor %}\
+{% endfor %}\
+"""
+trim = true
+footer = ""
+
+[git]
+conventional_commits = true
+# 非 Conventional Commit 也保留，归入其他变更
+filter_unconventional = false
+commit_parsers = [
+  { message = "^feat", group = "🚀 新功能" },
+  { message = "^fix", group = "🐛 问题修复" },
+  { message = "^perf", group = "⚡ 性能优化" },
+  { message = "^doc", group = "📚 文档" },
+  { message = "^refactor", group = "♻️ 重构" },
+  { message = "^style", group = "🎨 样式" },
+  { message = "^test", group = "🧪 测试" },
+  { message = "^chore|^ci|^build", group = "⚙️ 构建与杂项" },
+  { message = "^revert", group = "◀️ 回退" },
+  { message = ".*", group = "💼 其他变更" },
+]
+filter_commits = false
+sort_commits = "oldest"
