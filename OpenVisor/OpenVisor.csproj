@@ -41,21 +41,14 @@
   <!-- 构建时从 NuGet 依赖自动生成第三方许可清单，供「关于」页面展示。
        纯 C# MSBuild 内联任务（RoslynCodeTaskFactory），不依赖 PowerShell 或其他外部工具；
        仅在 project.assets.json 变化时重跑，避免每次构建都执行。 -->
-  <UsingTask TaskName="GenerateThirdPartyLicensesTask"
-             TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+  <UsingTask TaskName="GenerateThirdPartyLicensesTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
       <Code Source="Scripts/GenerateThirdPartyLicenses.cs" Type="Class" Language="cs" />
     </Task>
   </UsingTask>
 
-  <Target Name="GenerateThirdPartyLicenses"
-          BeforeTargets="BeforeBuild"
-          Inputs="$(MSBuildProjectDirectory)\obj\project.assets.json"
-          Outputs="$(MSBuildProjectDirectory)\Assets\ThirdPartyLicenses.json">
-    <GenerateThirdPartyLicensesTask
-        AssetsFile="$(MSBuildProjectDirectory)\obj\project.assets.json"
-        OutputPath="$(MSBuildProjectDirectory)\Assets\ThirdPartyLicenses.json" />
+  <Target Name="GenerateThirdPartyLicenses" BeforeTargets="BeforeBuild" Inputs="$(MSBuildProjectDirectory)\obj\project.assets.json" Outputs="$(MSBuildProjectDirectory)\Assets\ThirdPartyLicenses.json">
+    <GenerateThirdPartyLicensesTask AssetsFile="$(MSBuildProjectDirectory)\obj\project.assets.json" OutputPath="$(MSBuildProjectDirectory)\Assets\ThirdPartyLicenses.json" />
   </Target>
 
   <ItemGroup>
