@@ -151,6 +151,7 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedImage))]
     [NotifyPropertyChangedFor(nameof(IsShowingPreview))]
+    [NotifyPropertyChangedFor(nameof(CanCapture))]
     [NotifyCanExecuteChangedFor(nameof(CaptureFrameCommand))]
     public partial CaptureItem? SelectedCapture { get; set; }
 
@@ -160,8 +161,6 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>选中照片变化时联动拍照开关，并在“看历史 / 看预览”之间切换摄像头预览。</summary>
     partial void OnSelectedCaptureChanged(CaptureItem? value)
     {
-        CanCapture = value == null;
-
         // 历史照片与实时预览互斥：看照片就停预览，回到预览态再启动。
         if (value is null)
         {
@@ -180,9 +179,11 @@ public partial class MainViewModel : ViewModelBase
         ClearPreviewImage();
     }
 
-    /// <summary>是否允许拍照（查看历史照片时禁用）。</summary>
-    [ObservableProperty]
-    public partial bool CanCapture { get; set; } = true;
+    /// <summary>
+    /// 是否允许拍照：已选中摄像头、且当前不在查看历史照片时才可用。
+    /// 与 CaptureFrameCommand 的 CanExecute 条件保持一致。
+    /// </summary>
+    public bool CanCapture => SelectedCamera is not null && SelectedCapture is null;
 
     /// <summary>
     /// 把一次拍摄结果加入历史：新照片置顶，老照片序号顺延，并自动展开抽屉。
@@ -215,6 +216,7 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>当前选中的摄像头；切换后自动重启预览。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCamera))]
+    [NotifyPropertyChangedFor(nameof(CanCapture))]
     [NotifyCanExecuteChangedFor(nameof(CaptureFrameCommand))]
     public partial CameraInfo? SelectedCamera { get; set; }
 
@@ -301,6 +303,7 @@ public partial class MainViewModel : ViewModelBase
         {
             IsRefreshingCameras = false;
             OnPropertyChanged(nameof(HasNoCamera));
+            OnPropertyChanged(nameof(CanCapture));
             CaptureFrameCommand.NotifyCanExecuteChanged();
         }
     }
@@ -328,6 +331,12 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>UI 线程已解码的帧号，按 FrameIndex 去重（池化后数组引用会复用，不能再按引用判重）。</summary>
     private long _lastDecodedIndex = -1;
+
+    /// <summary>预览解码代次：停止预览或切图时递增，用于丢弃仍在后台解码的过期帧。</summary>
+    private long _previewDecodeGeneration;
+
+    /// <summary>是否已有后台预览解码任务在跑，防止线程池堆积。</summary>
+    private int _previewDecodeInFlight;
 
     /// <summary>UI 线程定时取帧解码，天然节流、不堆积 Dispatcher 队列。</summary>
     private DispatcherTimer? _previewTimer;
@@ -413,11 +422,14 @@ public partial class MainViewModel : ViewModelBase
             timer.Tick -= OnPreviewTick;
         }
         _lastDecodedIndex = -1;
+        // 让仍在后台解码的旧帧失效，停止预览后不会再把画面贴回来。
+        Interlocked.Increment(ref _previewDecodeGeneration);
+        Interlocked.Exchange(ref _previewDecodeInFlight, 0);
     }
 
     /// <summary>
-    /// 定时 tick：取最新帧解码，按帧号去重，解码完归还缓冲池；
-    /// 同一帧不重复解码，解码后释放上一张位图。
+    /// 定时 tick：取最新帧，按帧号去重，复制出独立字节后立刻归还池化缓冲，
+    /// 真正的 JPEG 解码丢到后台线程，避免全幅解码卡住 UI 线程。
     /// </summary>
     private void OnPreviewTick(object? sender, EventArgs e)
     {
@@ -430,15 +442,17 @@ public partial class MainViewModel : ViewModelBase
             if (frame.FrameIndex == _lastDecodedIndex) return;
             _lastDecodedIndex = frame.FrameIndex;
 
-            using var ms = new MemoryStream(frame.Buffer, 0, frame.Length, writable: false);
-            var newBitmap = new Bitmap(ms);
-            var old = PreviewImage;
-            PreviewImage = newBitmap;
-            old?.Dispose();
+            // 上一帧还没解码完就跳过这一帧，保持"只看最新画面"且不堆积任务。
+            if (Interlocked.Exchange(ref _previewDecodeInFlight, 1) != 0) return;
+
+            var generation = Interlocked.Increment(ref _previewDecodeGeneration);
+            var bytes = frame.Buffer.AsSpan(0, frame.Length).ToArray();
+            _ = Task.Run(() => DecodePreviewFrame(bytes, generation));
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "预览帧解码失败");
+            Interlocked.Exchange(ref _previewDecodeInFlight, 0);
+            _logger.LogWarning(ex, "预览帧调度解码失败");
         }
         finally
         {
@@ -446,8 +460,43 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
+    /// <summary>后台线程解码 JPEG，回到 UI 线程后按代次决定是否替换预览位图。</summary>
+    private void DecodePreviewFrame(byte[] bytes, long generation)
+    {
+        Bitmap? bitmap = null;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            bitmap = new Bitmap(ms);
+            var decoded = bitmap;
+            bitmap = null;   // 所有权转交给 UI 回调
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (generation != Interlocked.Read(ref _previewDecodeGeneration))
+                {
+                    decoded.Dispose();
+                    return;
+                }
+
+                var old = PreviewImage;
+                PreviewImage = decoded;
+                old?.Dispose();
+            }, DispatcherPriority.Render);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "预览帧解码失败");
+        }
+        finally
+        {
+            bitmap?.Dispose();
+            Interlocked.Exchange(ref _previewDecodeInFlight, 0);
+        }
+    }
+
     /// <summary>
-    /// 在 FlashCap 采集线程执行：换入新帧并归还上一帧，零分配、零调度、不阻塞。
+    /// 在预览帧压缩线程执行：换入新帧并归还上一帧，零分配、零调度、不阻塞。
     /// </summary>
     private void OnPreviewFrame(PreviewFrameBuffer frame, CancellationTokenSource cts)
     {
@@ -537,8 +586,8 @@ public partial class MainViewModel : ViewModelBase
     #region 拍照
 
     /// <summary>
-    /// 拍照：优先复用已缓存的最新预览帧，必要时再同步抓一帧；
-    /// 原始帧是 JPEG 时直接落盘，避免重编码。
+    /// 拍照：从当前预览会话取最新全幅原始帧并落盘，绝不二次打开摄像头；
+    /// 原始帧是 JPEG 时直接写盘，避免重编码。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanCaptureFrame))]
     private async Task CaptureFrameAsync()
@@ -554,58 +603,40 @@ public partial class MainViewModel : ViewModelBase
         CameraStatus = "正在拍照…";
         try
         {
-            byte[]? bytes = null;
-
-            // 借用最新池化帧，必须在写盘（await）前复制成独立数组再归还，
-            // 否则采集线程会用下一帧覆盖同一块缓冲。
-            var frame = Interlocked.Exchange(ref _latestFrame, null);
-            if (frame is not null)
-            {
-                try
-                {
-                    bytes = frame.Buffer.AsSpan(0, frame.Length).ToArray();
-                }
-                finally
-                {
-                    frame.Dispose();
-                }
-            }
-
+            // 从同一预览会话取压缩前的全幅原始帧：不与 UI 预览帧竞争，也不重新打开设备。
+            long frameIndex = -1;
+            var bytes = _previewSession?.TryGetLatestFrame(out frameIndex);
             if (bytes is null)
             {
-                bytes = await _cameraService.CaptureAsync(
-                    SelectedCamera.Id,
-                    TimeSpan.FromSeconds(5)).ConfigureAwait(true);
-            }
-
-            if (bytes is null)
-            {
-                CameraStatus = "未能捕获到画面，请检查摄像头是否被占用";
+                CameraStatus = "预览画面尚未就绪，请稍后再试";
                 return;
             }
 
-            // 显示必须解码一次（Bitmap 用于历史列表）。
-            using var ms = new MemoryStream(bytes, writable: false);
-            var bitmap = new Bitmap(ms);
-
+            // 全幅 JPEG 解码和落盘都移到后台线程，UI 线程只负责最后更新历史列表。
+            var isJpeg = IsJpeg(bytes);
             var picturesDir = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
             var path = Path.Combine(picturesDir, "OpenVisor", $"OpenVisor_{DateTime.Now:yyyyMMdd_HHmmss}.jpg");
+
+            var bitmap = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(bytes, writable: false);
+                return new Bitmap(ms);
+            }).ConfigureAwait(true);
 
             bool saved = false;
             string? saveError = null;
             try
             {
-                Directory.CreateDirectory(picturesDir);
-
-                // 关键优化：原始帧已是 JPEG（智能选格式后绝大多数情况），直接落盘，零重编码。
-                if (IsJpeg(bytes))
+                await Task.Run(() =>
                 {
-                    await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(true);
-                }
-                else
-                {
-                    bitmap.Save(path, new JpegBitmapEncoderOptions { Quality = 85 });
-                }
+                    // 必须创建照片文件所在的完整目录（Pictures/OpenVisor），不能只建 Pictures。
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    // 原始帧已是 JPEG（智能选格式后绝大多数情况）时直接落盘，零重编码。
+                    if (isJpeg)
+                        File.WriteAllBytes(path, bytes);
+                    else
+                        bitmap.Save(path, new JpegBitmapEncoderOptions { Quality = 85 });
+                }).ConfigureAwait(true);
                 saved = true;
             }
             catch (Exception ex)
@@ -615,8 +646,8 @@ public partial class MainViewModel : ViewModelBase
             }
 
             SetCapturedImage(bitmap, path);
-            _logger.LogInformation("拍照完成：{Path}，字节数={Bytes}，落盘={Saved}，Jpeg={IsJpeg}",
-                path, bytes.Length, saved, IsJpeg(bytes));
+            _logger.LogInformation("拍照完成：{Path}，字节数={Bytes}，落盘={Saved}，Jpeg={IsJpeg}，帧号={FrameIndex}",
+                path, bytes.Length, saved, IsJpeg(bytes), frameIndex);
             CameraStatus = saved ? "拍照成功" : $"拍照成功但保存失败：{saveError}";
         }
         catch (Exception ex)
@@ -708,6 +739,8 @@ public partial class MainViewModel : ViewModelBase
     public void ShowSampleImage()
     {
         int pictureToShowId = Random.Shared.Next(1, 8);
+        // 让仍在后台解码的摄像头帧失效，避免覆盖示例图。
+        Interlocked.Increment(ref _previewDecodeGeneration);
         try
         {
             var uri = new Uri("avares://OpenVisor/Assets/Samples/" + pictureToShowId.ToString() + ".jpg");
@@ -727,6 +760,7 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>清空当前预览位图（摄像头画面和示例图都清），并释放旧位图。</summary>
     public void ClearPreviewImage()
     {
+        Interlocked.Increment(ref _previewDecodeGeneration);
         var old = PreviewImage;
         PreviewImage = null;
         old?.Dispose();
