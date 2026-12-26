@@ -10,10 +10,14 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using FluentAvalonia.UI.Controls;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Gueder798.Inking;
+using Gueder798.Inking.Erasing;
 using Gueder798.Inking.Interactives;
 using Gueder798.Inking.Primitive;
 using Microsoft.Extensions.Logging;
+using OpenVisor.Controls;
 using OpenVisor.ViewModels;
 using SkiaSharp;
 using System;
@@ -89,7 +93,7 @@ public partial class MainWindow : Window
     /// <summary>当前画笔颜色，默认为红色。</summary>
     private SKColor _currentInkColor = new(0xFF, 0x00, 0x00);
     /// <summary>当前画笔粗细（屏幕像素）。</summary>
-    private float _currentInkThickness = 2.0f;
+    private float _currentInkThickness = 4.0f;
 
 
     // ===== Transform（C# 构造，绕过 XAML 命名坑） =====
@@ -132,8 +136,19 @@ public partial class MainWindow : Window
     private readonly ILogger<MainWindow> _logger;
 
     /// <summary>
+    /// 无参构造函数：供 Avalonia XAML 运行时加载器与设计器预览使用（满足 AVLN3001）。
+    /// 运行时主窗口实际由依赖注入调用下方的带参构造函数创建，这里不做业务初始化。
+    /// </summary>
+    public MainWindow()
+    {
+        InitializeComponent();
+        _logger = NullLogger<MainWindow>.Instance;
+    }
+
+    /// <summary>
     /// 初始化主窗口：构建预览与墨迹的渲染变换、挂载各类指针/窗口事件，并注册“未找到摄像头”消息。
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public MainWindow(MainViewModel viewModel, ILogger<MainWindow> logger)
     {
         InitializeComponent();
@@ -164,6 +179,9 @@ public partial class MainWindow : Window
         // 手动触摸：同时挂到 Root（Move 模式）和 InkContainer（Annotate 模式）
         foreach (var el in new Control[] { BackgroundImageRoot, InkContainer })
         {
+            // ★ 先关颜色弹窗（不吞事件），必须在落笔 handler 之前注册；
+            // handledEventsToo=true 保证即使事件被标记 Handled 也会执行
+            el.AddHandler(PointerPressedEvent, OnCanvasPointerDownDismissPopup, RoutingStrategies.Tunnel, handledEventsToo: true);
             el.AddHandler(PointerPressedEvent, OnTouchPointerPressed, RoutingStrategies.Tunnel);
             el.AddHandler(PointerMovedEvent, OnTouchPointerMoved, RoutingStrategies.Tunnel);
             el.AddHandler(PointerReleasedEvent, OnTouchPointerReleased, RoutingStrategies.Tunnel);
@@ -179,7 +197,7 @@ public partial class MainWindow : Window
 
         Loaded += OnWindowLoaded;
 
-        BackgroundImage.AddHandler(ContextRequestedEvent, (s, e) =>
+        BackgroundImage.AddHandler(InputElement.RightTappedEvent, (s, e) =>
         {
             e.Handled = true; // 彻底阻止右键/长按菜单
         }, RoutingStrategies.Tunnel);
@@ -291,6 +309,7 @@ public partial class MainWindow : Window
                 initSettings.EnableStylusSizeAsEraserSize = false;   // 关触控笔覆盖
                 initSettings.LockMinEraserSize = false;   // 关 Min 夹紧
                 initSettings.MaxEraserSize = new Size(double.MaxValue, double.MaxValue); // 放开 Max
+                initSettings.EraserViewCreator = new DelegateEraserViewCreator(() => new EraserView());
             }
             _inkCanvasCache[targetId] = canvas;
         }
@@ -430,7 +449,6 @@ public partial class MainWindow : Window
         // (1) InkCanvas 自身的橡皮擦半径/粗细（若 Gueder798.Inking 版本暴露了相关设置）
         if (_activeInkCanvas.AvaloniaSkiaInkCanvas?.Settings is { } settings)
         {
-            // 视实际 API 名称启用，例如：
             settings.EraserSize = new Size(
             _eraserWidth / _scale,
             _eraserHeight / _scale);
@@ -543,6 +561,11 @@ public partial class MainWindow : Window
     private void OnTouchPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (_currentToolMode != ToolMode.Move && _currentToolMode != ToolMode.Annotate && _currentToolMode != ToolMode.Eraser) return;
+
+        // ★ 落笔/落擦即关颜色与橡皮擦弹窗。点面板内部走 PopupRoot，不会进入本方法，不受影响。
+        // 这是最可靠的关闭点：能写出墨迹/擦除就说明本方法已执行。
+        CloseColorPopupIfOpen();
+        CloseEraserPopupIfOpen();
 
         var pos = e.GetPosition(BackgroundImageRoot);
         _activePointers[e.Pointer.Id] = pos;
@@ -761,6 +784,8 @@ public partial class MainWindow : Window
             {
                 settings.InkColor = _currentInkColor;
             }
+            // 不在这里关弹窗：选完颜色/粗细后弹窗保持打开，方便连续选择。
+            // 关闭交给画布上的 OnCanvasPointerDownDismissPopup 处理。
         }
     }
 
@@ -775,6 +800,33 @@ public partial class MainWindow : Window
                 SyncInkTransform();
             }
         }
+    }
+
+    /// <summary>
+    /// 画布按下时关闭颜色/橡皮擦弹窗（两者均已关闭 IsLightDismissEnabled，改由这里处理）。
+    /// 关键：不设置 e.Handled，让这次按下继续传给 OnTouchPointerPressed 落笔，
+    /// 否则“关弹窗的那一下点击”会被吞掉，表现为选完选项后第一笔/第一擦无效。
+    /// 点弹窗内部的选项时事件走独立的 PopupRoot，不会经过这里，弹窗得以保持打开。
+    /// </summary>
+    private void OnCanvasPointerDownDismissPopup(object? sender, PointerPressedEventArgs e)
+    {
+        CloseColorPopupIfOpen();
+        CloseEraserPopupIfOpen();
+        // 刻意不设 e.Handled = true
+    }
+
+    /// <summary>关闭颜色弹窗（幂等）。</summary>
+    private void CloseColorPopupIfOpen()
+    {
+        if (DataContext is MainViewModel vm && vm.IsColorPopupOpen)
+            vm.IsColorPopupOpen = false;
+    }
+
+    /// <summary>关闭橡皮擦弹窗（幂等）。</summary>
+    private void CloseEraserPopupIfOpen()
+    {
+        if (DataContext is MainViewModel vm && vm.IsEraserPopupOpen)
+            vm.IsEraserPopupOpen = false;
     }
 
     /// <summary>是否正在显示“未找到摄像头”对话框，防止重复弹出。</summary>

@@ -35,7 +35,7 @@
 
         <!-- ★ 右下角悬浮按钮：使用系统浮窗背景（尺寸在实例上绑定到中间 CommandBar 高度） -->
         <Style Selector="Border.fab">
-            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="CornerRadius" Value="{DynamicResource ControlCornerRadius}"/>
             <Setter Property="ClipToBounds" Value="True"/>
             <Setter Property="Background" Value="{DynamicResource FlyoutPresenterBackground}"/>
             <Setter Property="BoxShadow" Value="0 4 12 0 #40000000"/>
@@ -82,7 +82,7 @@
                 Margin="0,0,0,6"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Bottom"
-                CornerRadius="8"
+                CornerRadius="{DynamicResource ControlCornerRadius}"
                 ClipToBounds="True"
                 Background="{DynamicResource FlyoutPresenterBackground}">
             <ui:FACommandBar IsDynamicOverflowEnabled="True"
@@ -231,7 +231,7 @@
                PlacementTarget="{Binding #AnnotateButton}"
                Placement="Top"
                VerticalOffset="-8"
-               IsLightDismissEnabled="True">
+               IsLightDismissEnabled="False">
             <Border Background="{DynamicResource FlyoutPresenterBackground}"
                     BorderBrush="{DynamicResource FlyoutBorderBrush}"
                     BorderThickness="1"
@@ -262,13 +262,13 @@
                             </Style>
                         </StackPanel.Styles>
 
-                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="2" IsChecked="True" Click="OnThicknessSelected">
+                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="4" IsChecked="True" Click="OnThicknessSelected">
                             <Ellipse Width="6" Height="6" Fill="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
                         </RadioButton>
-                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="4" Click="OnThicknessSelected">
+                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="8" Click="OnThicknessSelected">
                             <Ellipse Width="12" Height="12" Fill="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
                         </RadioButton>
-                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="8" Click="OnThicknessSelected">
+                        <RadioButton Classes="thickness" GroupName="InkThickness" Tag="16" Click="OnThicknessSelected">
                             <Ellipse Width="18" Height="18" Fill="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
                         </RadioButton>
                     </StackPanel>
@@ -354,7 +354,7 @@
                PlacementTarget="{Binding #EraserButton}"
                Placement="Top"
                VerticalOffset="-8"
-               IsLightDismissEnabled="True">
+               IsLightDismissEnabled="False">
             <Border Background="{DynamicResource FlyoutPresenterBackground}"
                     BorderBrush="{DynamicResource FlyoutBorderBrush}"
                     BorderThickness="1"
@@ -437,20 +437,26 @@
                 Margin="16,0,0,6"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Bottom"
-                CornerRadius="8"
+                CornerRadius="{DynamicResource ControlCornerRadius}"
                 ClipToBounds="True"
                 Background="{DynamicResource FlyoutPresenterBackground}"
                 BoxShadow="0 4 12 0 #40000000">
-            <StackPanel Orientation="Horizontal">
-                <ui:FACommandBarButton x:Name="MenuButton"
-                                       IconSource="{ic:FI LineHorizontal320Filled}"
-                                       Label="菜单"
-                                       Command="{Binding ToggleMenuPopupCommand}"/>
-                <ui:FACommandBarButton x:Name="MinimizeButton"
-                                       IconSource="{ic:FI Subtract20Filled}"
-                                       Label="最小化"
-                                       Click="OnMinimizeClicked"/>
-            </StackPanel>
+            <ui:FACommandBar Background="Transparent"
+                             HorizontalAlignment="Left"
+                             VerticalAlignment="Stretch"
+                             DefaultLabelPosition="Bottom"
+                             IsOpen="True">
+                <ui:FACommandBar.PrimaryCommands>
+                    <ui:FACommandBarButton x:Name="MenuButton"
+                                           IconSource="{ic:FI LineHorizontal320Filled}"
+                                           Label="菜单"
+                                           Command="{Binding ToggleMenuPopupCommand}"/>
+                    <ui:FACommandBarButton x:Name="MinimizeButton"
+                                           IconSource="{ic:FI Subtract20Filled}"
+                                           Label="最小化"
+                                           Click="OnMinimizeClicked"/>
+                </ui:FACommandBar.PrimaryCommands>
+            </ui:FACommandBar>
         </Border>
 
         <!-- ★ 左下角菜单 Popup -->

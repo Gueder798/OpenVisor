@@ -4,6 +4,7 @@
              x:Class="OpenVisor.App"
              xmlns:local="using:OpenVisor"
              xmlns:ui="using:FluentAvalonia.Styling"
+             xmlns:sty="using:Avalonia.Styling"
              RequestedThemeVariant="Default">
              <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
 
@@ -17,4 +18,24 @@
              明暗主题跟随系统由上方 RequestedThemeVariant="Default" 负责，无需 PreferSystemTheme。 -->
         <ui:FluentAvaloniaTheme PreferUserAccentColor="True"/>
     </Application.Styles>
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- 浅色 -->
+                <ResourceDictionary x:Key="{x:Static sty:ThemeVariant.Light}">
+                    <SolidColorBrush x:Key="EraserViewBodyBrush" Color="#FFF2EEEB"/>
+                    <SolidColorBrush x:Key="EraserViewStripeBrush" Color="#FFD1CFCD"/>
+                    <SolidColorBrush x:Key="EraserViewStripeShadowBrush" Color="#406F6F6F"/>
+                </ResourceDictionary>
+
+                <!-- 深色 -->
+                <ResourceDictionary x:Key="{x:Static sty:ThemeVariant.Dark}">
+                    <SolidColorBrush x:Key="EraserViewBodyBrush" Color="#FF2E2E2E"/>
+                    <SolidColorBrush x:Key="EraserViewStripeBrush" Color="#FF4A4A4A"/>
+                    <SolidColorBrush x:Key="EraserViewStripeShadowBrush" Color="#40000000"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
 </Application>
