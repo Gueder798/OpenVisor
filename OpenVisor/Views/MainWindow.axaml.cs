@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using OpenVisor.Contracts.Messages;
 using OpenVisor.Contracts;
@@ -197,6 +198,7 @@ public partial class MainWindow : Window
         BackgroundImageRoot.PointerWheelChanged += OnPointerWheelChanged;
 
         Loaded += OnWindowLoaded;
+        Closed += OnWindowClosedCancelClearInk;
 
         BackgroundImage.AddHandler(InputElement.RightTappedEvent, (s, e) =>
         {
@@ -965,20 +967,38 @@ public partial class MainWindow : Window
     /// <summary>是否正在执行清空墨迹流程，防止连续滑动重复触发。</summary>
     private bool _isClearingInk; // 防止连续滑动导致重复触发
 
+    /// <summary>当前清空墨迹流程的取消源，窗口关闭时用于取消尚未完成的延迟续体。</summary>
+    private CancellationTokenSource? _clearInkCts;
+
+    /// <summary>窗口关闭时取消尚未完成的清空墨迹延迟。</summary>
+    private void OnWindowClosedCancelClearInk(object? sender, EventArgs e)
+    {
+        _clearInkCts?.Cancel();
+    }
+
     /// <summary>清空滑块值变化：拉到 100 时清空当前画布墨迹，延迟后复位滑块并收起橡皮面板。</summary>
-    private async void OnClearSliderValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    private void OnClearSliderValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
         // 当滑块拉到 100 时触发，且防止重复触发
-        if (e.NewValue >= 99.9 && sender is Slider slider && !_isClearingInk)
-        {
-            _isClearingInk = true;
+        if (e.NewValue < 99.9 || sender is not Slider slider || _isClearingInk) return;
 
+        var cts = new CancellationTokenSource();
+        _clearInkCts = cts;
+        _ = ClearInkAsync(slider, cts);
+    }
+
+    /// <summary>执行清空流程；异常与取消都会在 finally 中释放状态锁，保证滑块仍可再次触发。</summary>
+    private async Task ClearInkAsync(Slider slider, CancellationTokenSource cts)
+    {
+        _isClearingInk = true;
+        try
+        {
             // 1. 立即清空画布（用户在此时会看到画面上的墨迹瞬间消失）
             ClearAllStrokes();
 
-            // 2. 视觉延迟：让画布停留在空状态约 350 毫秒
+            // 2. 视觉延迟：让画布停留在空状态约 250 毫秒
             // 这点时间足够用户确认“啊，确实清空了”，又不会觉得卡顿
-            await Task.Delay(250);
+            await Task.Delay(250, cts.Token);
 
             // 3. 重置滑块，并平滑收起 Popup
             slider.Value = 0;
@@ -986,8 +1006,20 @@ public partial class MainWindow : Window
             {
                 vm.IsEraserPopupOpen = false;
             }
-
-            // 4. 解除状态锁
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭时取消，无需继续操作 UI
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "清空墨迹流程执行失败");
+        }
+        finally
+        {
+            if (ReferenceEquals(_clearInkCts, cts))
+                _clearInkCts = null;
+            cts.Dispose();
             _isClearingInk = false;
         }
     }
