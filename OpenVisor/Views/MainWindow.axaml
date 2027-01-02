@@ -481,13 +481,6 @@
                             HorizontalContentAlignment="Left"
                             Command="{Binding AboutMessageCommand}"
                             Background="Transparent"/>
-                    <!--<Button Content="神秘宝物"
-                            Padding="12,8"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            Click="OnTreasureClicked"
-                            Background="Transparent"/> -->
-                    <!-- 神秘宝物暂不启用，启用时间待定 -->
                     <Button Content="退出"
                             Padding="12,8"
                             HorizontalAlignment="Stretch"

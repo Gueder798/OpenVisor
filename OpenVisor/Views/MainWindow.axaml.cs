@@ -576,8 +576,6 @@ public partial class MainWindow : Window
     /// <summary>指针按下：单指记录拖拽起点或启动手动落笔，双指则初始化捏合缩放/平移。</summary>
     private void OnTouchPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_currentToolMode != ToolMode.Move && _currentToolMode != ToolMode.Annotate && _currentToolMode != ToolMode.Eraser) return;
-
         // ★ 落笔/落擦即关颜色与橡皮擦弹窗。点面板内部走 PopupRoot，不会进入本方法，不受影响。
         // 这是最可靠的关闭点：能写出墨迹/擦除就说明本方法已执行。
         CloseColorPopupIfOpen();
@@ -942,29 +940,6 @@ public partial class MainWindow : Window
         Close();
     }
 
-    /*
-    /// <summary>神秘宝物按钮点击：先关闭菜单，再用系统默认浏览器打开目标网址。</summary>
-    private void OnTreasureClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-        if (DataContext is MainViewModel vm)
-            vm.IsMenuPopupOpen = false;
-
-        const string url = "https://b23.tv/MgnukTm";
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "打开链接失败：{Url}", url);
-        }
-    }
-    */
-
     /// <summary>是否正在执行清空墨迹流程，防止连续滑动重复触发。</summary>
     private bool _isClearingInk; // 防止连续滑动导致重复触发
 
@@ -1262,14 +1237,5 @@ public partial class MainWindow : Window
             }
         }
         return fallback;
-    }
-
-    /// <summary>窗口状态变化回调：若状态为 Normal 则强制切回全屏。</summary>
-    private void OnWindowStateChanged(WindowState state)
-    {
-        if (state is WindowState.Normal)
-        {
-            WindowState = WindowState.FullScreen;
-        }
     }
 }
