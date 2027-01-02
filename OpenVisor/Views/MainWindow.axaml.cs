@@ -23,10 +23,11 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using OpenVisor.Contracts.Messages;
+using OpenVisor.Contracts;
 
 namespace OpenVisor.Views;
 
@@ -218,6 +219,18 @@ public partial class MainWindow : Window
                 {
                     _logger.LogError(ex, "处理 NoCameraFoundMessage 时抛出异常");
                 }
+            });
+
+        WeakReferenceMessenger.Default.Register<MainWindow, ShowAboutMessage>(
+            this, (recipient, message) =>
+            {
+                message.Reply(recipient.ShowAboutDialogAsync());
+            });
+
+        WeakReferenceMessenger.Default.Register<MainWindow, ShowLibrariesMessage>(
+            this, (recipient, message) =>
+            {
+                _ = recipient.ShowLibrariesDialogAsync();
             });
 
         // ★ DataContext 在构造函数开头就已赋值，但那次变更发生时下面这行订阅还没执行，
@@ -747,28 +760,17 @@ public partial class MainWindow : Window
 
     // ================= 工具按钮 =================
 
-    /// <summary>工具切换按钮点击：切换已激活按钮对应的颜色/橡皮面板，或从其他模式切换时关闭全部面板。</summary>
-    private void OnToolToggleClicked(object? sender, RoutedEventArgs e)
+    /// <summary>工具按钮点击：只负责把点击转发给 VM，选中状态与弹窗逻辑全部由 VM 决定。</summary>
+    private void OnToolButtonClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not FACommandBarToggleButton clickedButton) return;
         if (DataContext is not MainViewModel vm) return;
 
-        if (clickedButton.IsChecked == false)
-        {
-            // 用户再次点击已激活的按钮
-            clickedButton.IsChecked = true;
-
-            if (clickedButton == AnnotateButton)
-                vm.IsColorPopupOpen = !vm.IsColorPopupOpen;
-            else if (clickedButton == EraserButton)
-                vm.IsEraserPopupOpen = !vm.IsEraserPopupOpen; // ★ 切换橡皮面板
-        }
-        else
-        {
-            // 从其他模式切换过来：关闭其他面板
-            vm.IsColorPopupOpen = false;
-            vm.IsEraserPopupOpen = false; // ★ 关闭橡皮面板
-        }
+        if (ReferenceEquals(sender, MoveButton))
+            vm.HandleToolButtonClick(ToolMode.Move);
+        else if (ReferenceEquals(sender, AnnotateButton))
+            vm.HandleToolButtonClick(ToolMode.Annotate);
+        else if (ReferenceEquals(sender, EraserButton))
+            vm.HandleToolButtonClick(ToolMode.Eraser);
     }
 
     // ================= 颜色 / 粗细 =================
@@ -1022,79 +1024,16 @@ public partial class MainWindow : Window
         _logger.LogDebug("已重置墨迹图层");
     }
 
-    // 用一个 record 快速定义库的数据结构
-    /// <summary>第三方依赖库信息：库名称、版本及其开源协议。</summary>
-    /// <param name="Name">库名称。</param>
-    /// <param name="Version">库版本（回退数据可能为空）。</param>
-    /// <param name="License">开源协议名称。</param>
-    public record LibraryInfo(string Name, string Version, string License);
 
     /// <summary>
-    /// 读取第三方许可清单：优先读取构建时自动生成的 JSON 资源，
-    /// 若不存在或解析失败则回退到 Resources.resx 中的 Lib_ 条目。
+    /// 展示“关于”弹窗，返回用户是否选择继续查看第三方开源许可。
+    /// 异常时展示兜底错误弹窗，避免无任何提示。
     /// </summary>
-    private IReadOnlyList<LibraryInfo> LoadThirdPartyLicenses()
+    private async Task<bool> ShowAboutDialogAsync()
     {
-        // 1. 首选：构建时由 NuGet 依赖自动生成的清单
         try
         {
-            var uri = new Uri("avares://OpenVisor/Assets/ThirdPartyLicenses.json");
-            if (AssetLoader.Exists(uri))
-            {
-                using var stream = AssetLoader.Open(uri);
-                using var doc = JsonDocument.Parse(stream);
-                var result = new List<LibraryInfo>();
-                foreach (var element in doc.RootElement.EnumerateArray())
-                {
-                    var name = element.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                    var version = element.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
-                    var license = element.TryGetProperty("license", out var l) ? l.GetString() ?? "Unknown" : "Unknown";
-                    if (!string.IsNullOrWhiteSpace(name))
-                        result.Add(new LibraryInfo(name, version, license));
-                }
-                if (result.Count > 0)
-                {
-                    _logger.LogDebug("已从自动生成的清单加载 {Count} 个第三方库", result.Count);
-                    return result;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "读取自动生成的许可清单失败，回退到资源文件");
-        }
-
-        // 2. 回退：Resources.resx 中的 Lib_ 条目（兼容旧构建）
-        var fallback = new List<LibraryInfo>();
-        var resourceManager = new System.Resources.ResourceManager("OpenVisor.Properties.Resources", typeof(MainWindow).Assembly);
-        var resourceSet = resourceManager.GetResourceSet(System.Globalization.CultureInfo.CurrentUICulture, true, true);
-        if (resourceSet != null)
-        {
-            foreach (System.Collections.DictionaryEntry entry in resourceSet)
-            {
-                if (entry.Key is string key && key.StartsWith("Lib_"))
-                {
-                    var displayName = key[4..];
-                    var license = entry.Value?.ToString() ?? "Unknown";
-                    fallback.Add(new LibraryInfo(displayName, "", license));
-                }
-            }
-        }
-        return fallback;
-    }
-
-    /// <summary>“关于”按钮点击：依次弹出软件声明与第三方开源许可列表，异常时显示兜底错误弹窗。</summary>
-    private async void OnAboutClicked(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainViewModel vm)
-        {
-            vm.IsMenuPopupOpen = false;
-        }
-
-        try
-        {
-            // ================= 1. 第一个弹窗：软件声明 =================
-            var dlg1 = new FAContentDialog
+            var dialog = new FAContentDialog
             {
                 Title = "关于 OpenVisor",
                 Content = "OpenVisor 是一款轻量级的相机预览与屏幕批注工具。\n\n" +
@@ -1107,13 +1046,25 @@ public partial class MainWindow : Window
                 DefaultButton = FAContentDialogButton.Close,
             };
 
-            var result = await dlg1.ShowAsync(this);
-            if (result != FAContentDialogResult.Primary) return;
+            var result = await dialog.ShowAsync(this);
+            return result is FAContentDialogResult.Primary;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "关于窗口弹出失败");
+            await ShowErrorDialogAsync("发生错误", $"发生异常：\n\n{ex.Message}");
+            return false;
+        }
+    }
 
-            // ★ 关键：等待一小段时间，确保第一个弹窗彻底从 UI 视觉树上卸载
+    /// <summary>展示第三方开源许可列表弹窗，读取许可清单失败时展示兜底错误弹窗。</summary>
+    private async Task ShowLibrariesDialogAsync()
+    {
+        try
+        {
+            // 等待第一个弹窗彻底从视觉树卸载，避免两个 FAContentDialog 同时初始化时相互干扰。
             await Task.Delay(200);
 
-            // ================= 2. 读取自动生成的许可清单并拼接 UI =================
             var listPanel = new StackPanel { Spacing = 8, MinWidth = 400 };
 
             var libraries = LoadThirdPartyLicenses();
@@ -1166,8 +1117,7 @@ public partial class MainWindow : Window
                 Padding = new Thickness(0, 0, 16, 0)
             };
 
-            // ================= 3. 第二个弹窗：第三方库列表 =================
-            var dlg2 = new FAContentDialog
+            var dialog = new FAContentDialog
             {
                 Title = $"开源许可 (共 {count} 个库)",
                 Content = scrollViewer,
@@ -1175,22 +1125,87 @@ public partial class MainWindow : Window
                 DefaultButton = FAContentDialogButton.Close,
             };
 
-            await dlg2.ShowAsync(this);
+            await dialog.ShowAsync(this);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "关于窗口弹出失败");
+            _logger.LogError(ex, "展示第三方库弹窗失败");
+            await ShowErrorDialogAsync("发生错误", $"发生异常：\n\n{ex.Message}");
+        }
+    }
 
-            // 兜底弹窗，防止出错了也没有任何提示
-            var errorDlg = new FAContentDialog
+    /// <summary>展示兜底错误弹窗；弹窗本身失败时仅记录日志，不再向上抛出。</summary>
+    private async Task ShowErrorDialogAsync(string title, string content)
+    {
+        try
+        {
+            var dialog = new FAContentDialog
             {
-                Title = "读取错误",
-                Content = $"加载第三方库时发生异常：\n\n{ex.Message}",
+                Title = title,
+                Content = content,
                 CloseButtonText = "关闭",
                 DefaultButton = FAContentDialogButton.Close,
             };
-            await errorDlg.ShowAsync(this);
+            await dialog.ShowAsync(this);
         }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "错误弹窗展示失败");
+        }
+    }
+
+    /// <summary>
+    /// 读取第三方许可清单：优先读取构建时自动生成的 JSON 资源，
+    /// 若不存在或解析失败则回退到 Resources.resx 中的 Lib_ 条目。
+    /// </summary>
+    private List<LibraryInfo> LoadThirdPartyLicenses()
+    {
+        // 1. 首选：构建时由 NuGet 依赖自动生成的清单
+        try
+        {
+            var uri = new Uri("avares://OpenVisor/Assets/ThirdPartyLicenses.json");
+            if (AssetLoader.Exists(uri))
+            {
+                using var stream = AssetLoader.Open(uri);
+                using var doc = JsonDocument.Parse(stream);
+                var result = new List<LibraryInfo>();
+                foreach (var element in doc.RootElement.EnumerateArray())
+                {
+                    var name = element.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    var version = element.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
+                    var license = element.TryGetProperty("license", out var l) ? l.GetString() ?? "Unknown" : "Unknown";
+                    if (!string.IsNullOrWhiteSpace(name))
+                        result.Add(new LibraryInfo(name, version, license));
+                }
+                if (result.Count > 0)
+                {
+                    _logger.LogDebug("已从自动生成的清单加载 {Count} 个第三方库", result.Count);
+                    return result;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取自动生成的许可清单失败，回退到资源文件");
+        }
+
+        // 2. 回退：Resources.resx 中的 Lib_ 条目（兼容旧构建）
+        var fallback = new List<LibraryInfo>();
+        var resourceManager = new System.Resources.ResourceManager("OpenVisor.Properties.Resources", typeof(MainWindow).Assembly);
+        var resourceSet = resourceManager.GetResourceSet(System.Globalization.CultureInfo.CurrentUICulture, true, true);
+        if (resourceSet != null)
+        {
+            foreach (System.Collections.DictionaryEntry entry in resourceSet)
+            {
+                if (entry.Key is string key && key.StartsWith("Lib_"))
+                {
+                    var displayName = key[4..];
+                    var license = entry.Value?.ToString() ?? "Unknown";
+                    fallback.Add(new LibraryInfo(displayName, "", license));
+                }
+            }
+        }
+        return fallback;
     }
 
     /// <summary>窗口状态变化回调：若状态为 Normal 则强制切回全屏。</summary>

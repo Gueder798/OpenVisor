@@ -92,15 +92,17 @@
                              IsOpen="True">
                 <ui:FACommandBar.PrimaryCommands>
                     <ui:FACommandBarToggleButton Label="移动" IconSource="{ic:FI HandLeft20Filled}"
-                             IsChecked="{Binding IsMoveChecked, Mode=TwoWay}"
-                             Click="OnToolToggleClicked"/>
+                             x:Name="MoveButton"
+                             IsChecked="{Binding IsMoveChecked, Mode=OneWay}"
+                             Click="OnToolButtonClicked"/>
                     <ui:FACommandBarToggleButton Label="批注" IconSource="{ic:FI Pen20Filled}"
-                             IsChecked="{Binding IsAnnotateChecked, Mode=TwoWay}"
-                             Click="OnToolToggleClicked"
+                             IsChecked="{Binding IsAnnotateChecked, Mode=OneWay}"
+                             Click="OnToolButtonClicked"
                              x:Name="AnnotateButton"/>
                     <ui:FACommandBarToggleButton Label="橡皮" IconSource="{ic:FI Eraser20Filled}"
-                             IsChecked="{Binding IsEraserChecked, Mode=TwoWay}"
-                             Click="OnToolToggleClicked" x:Name="EraserButton"/>
+                             IsChecked="{Binding IsEraserChecked, Mode=OneWay}"
+                             Click="OnToolButtonClicked"
+                             x:Name="EraserButton"/>
                     <ui:FACommandBarSeparator/>
                     <ui:FACommandBarButton Label="拍照" IconSource="{ic:FI Camera20Filled}"
                                            Command="{Binding CaptureFrameCommand}" IsEnabled="{Binding CanCapture}"/>
@@ -477,7 +479,7 @@
                             Padding="12,8"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Click="OnAboutClicked"
+                            Command="{Binding AboutMessageCommand}"
                             Background="Transparent"/>
                     <!--<Button Content="神秘宝物"
                             Padding="12,8"

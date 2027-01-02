@@ -11,6 +11,8 @@ using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using OpenVisor.Contracts;
+using OpenVisor.Contracts.Messages;
 using OpenVisor.Services;
 using System;
 using System.Collections.ObjectModel;
@@ -20,21 +22,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenVisor.ViewModels;
-
-/// <summary>
-/// 画布当前使用的工具。
-/// </summary>
-public enum ToolMode
-{
-    /// <summary>移动 / 选择。</summary>
-    Move,
-
-    /// <summary>批注（画笔）。</summary>
-    Annotate,
-
-    /// <summary>橡皮擦。</summary>
-    Eraser
-}
 
 /// <summary>
 /// 历史抽屉中的单张照片条目。
@@ -88,7 +75,9 @@ public partial class MainViewModel : ViewModelBase
 
     private ToolMode _toolMode = ToolMode.Move;
 
-    /// <summary>当前工具模式；变更时同步三个单选标记。</summary>
+    /// <summary>
+    /// 当前工具模式；变更时通知 View 切换画布输入方式，并同步三个工具按钮的选中状态。
+    /// </summary>
     public ToolMode ToolMode
     {
         get => _toolMode;
@@ -96,33 +85,62 @@ public partial class MainViewModel : ViewModelBase
         {
             if (_toolMode == value) return;
             _toolMode = value;
+
             OnPropertyChanged();
-            // 三个 bool 是单选按钮的绑定目标，必须跟着一起刷新。
-            OnPropertyChanged(nameof(IsMoveChecked));
-            OnPropertyChanged(nameof(IsAnnotateChecked));
-            OnPropertyChanged(nameof(IsEraserChecked));
+            // 三个 bool 是工具按钮的绑定目标，必须跟着一起刷新。
+            NotifyToolCheckedChanged();
+
+            // 切换工具后，原工具的颜色 / 橡皮面板不再适用，统一收起。
+            IsColorPopupOpen = false;
+            IsEraserPopupOpen = false;
         }
     }
 
-    /// <summary>是否选中“移动”工具（ RadioButton 双向绑定用）。</summary>
-    public bool IsMoveChecked
-    {
-        get => ToolMode == ToolMode.Move;
-        set { if (value) ToolMode = ToolMode.Move; }
-    }
+    /// <summary>是否选中“移动”工具（工具按钮 IsChecked 单向绑定用）。</summary>
+    public bool IsMoveChecked => ToolMode == ToolMode.Move;
 
     /// <summary>是否选中“批注”工具。</summary>
-    public bool IsAnnotateChecked
-    {
-        get => ToolMode == ToolMode.Annotate;
-        set { if (value) ToolMode = ToolMode.Annotate; }
-    }
+    public bool IsAnnotateChecked => ToolMode == ToolMode.Annotate;
 
     /// <summary>是否选中“橡皮擦”工具。</summary>
-    public bool IsEraserChecked
+    public bool IsEraserChecked => ToolMode == ToolMode.Eraser;
+
+    /// <summary>
+    /// 工具按钮点击：切换到对应工具；若点击的是当前已激活的工具，则保持模式不变，
+    /// 改为切换该工具的设置面板（批注 → 颜色 / 粗细，橡皮 → 清除滑块）。
+    /// </summary>
+    /// <remarks>
+    /// 点击瞬间 ToggleButton 已先改写自身的 IsChecked，因此这里统一补发通知，
+    /// 由单向绑定按 <see cref="ToolMode"/> 重新校正三个按钮的勾选状态。
+    /// </remarks>
+    public void HandleToolButtonClick(ToolMode mode)
     {
-        get => ToolMode == ToolMode.Eraser;
-        set { if (value) ToolMode = ToolMode.Eraser; }
+        if (ToolMode != mode)
+        {
+            ToolMode = mode;
+            return;
+        }
+
+        switch (mode)
+        {
+            case ToolMode.Annotate:
+                IsColorPopupOpen = !IsColorPopupOpen;
+                break;
+            case ToolMode.Eraser:
+                IsEraserPopupOpen = !IsEraserPopupOpen;
+                break;
+        }
+
+        // 再次点击已激活按钮时源值没有变化，需要显式通知才能把按钮的勾选状态拉回来。
+        NotifyToolCheckedChanged();
+    }
+
+    /// <summary>通知三个工具按钮的选中绑定重新读取状态。</summary>
+    private void NotifyToolCheckedChanged()
+    {
+        OnPropertyChanged(nameof(IsMoveChecked));
+        OnPropertyChanged(nameof(IsAnnotateChecked));
+        OnPropertyChanged(nameof(IsEraserChecked));
     }
 
     #endregion
@@ -666,7 +684,7 @@ public partial class MainViewModel : ViewModelBase
 
     #endregion
 
-    #region 弹窗开关
+    #region 弹窗
 
     /// <summary>设置弹窗是否打开。</summary>
     [ObservableProperty]
@@ -729,6 +747,22 @@ public partial class MainViewModel : ViewModelBase
         if (value && IsSettingsPopupOpen) IsSettingsPopupOpen = false;
         if (value && IsColorPopupOpen) IsColorPopupOpen = false;
         if (value && IsEraserPopupOpen) IsEraserPopupOpen = false;
+    }
+
+    /// <summary>
+    /// 关闭主菜单，通知 View 展示“关于”窗口；若用户选择继续，再展示第三方开源许可列表。
+    /// </summary>
+    [RelayCommand]
+    private async Task AboutMessage()
+    {
+        IsMenuPopupOpen = false;
+
+        var showLibraries = await WeakReferenceMessenger.Default.Send(new ShowAboutMessage());
+
+        if (showLibraries)
+        {
+            WeakReferenceMessenger.Default.Send(new ShowLibrariesMessage());
+        }
     }
 
     #endregion
