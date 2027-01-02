@@ -199,6 +199,7 @@ public partial class MainWindow : Window
 
         Loaded += OnWindowLoaded;
         Closed += OnWindowClosedCancelClearInk;
+        Closed += OnWindowClosed;
 
         BackgroundImage.AddHandler(InputElement.RightTappedEvent, (s, e) =>
         {
@@ -1184,6 +1185,29 @@ public partial class MainWindow : Window
         {
             _logger.LogError(ex, "错误弹窗展示失败");
         }
+    }
+
+    /// <summary>
+    /// 窗口关闭时收尾：结束未完成输入、退订并释放 ViewModel、释放所有墨迹画布。
+    /// </summary>
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        CancelManualInkInputs();
+
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedViewModel = null;
+        }
+
+        if (DataContext is MainViewModel vm)
+            vm.Dispose();
+
+        InkContainer.Children.Clear();
+        foreach (var canvas in _inkCanvasCache.Values)
+            (canvas as IDisposable)?.Dispose();
+        _inkCanvasCache.Clear();
+        _activeInkCanvas = null;
     }
 
     /// <summary>

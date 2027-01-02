@@ -53,7 +53,7 @@ public partial class CaptureItem : ObservableObject
 /// UI 线程由 <see cref="DispatcherTimer"/> 定时取帧解码（<see cref="OnPreviewTick"/>），
 /// 避免高频帧把 Dispatcher 队列打满。
 /// </remarks>
-public partial class MainViewModel : ViewModelBase
+public partial class MainViewModel : ViewModelBase, IDisposable
 {
     private readonly ICameraService _cameraService;
     private readonly ILogger<MainViewModel> _logger;
@@ -367,6 +367,7 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>启动实时预览；会先停止已有会话，并在无摄像头或查看历史时直接返回。</summary>
     public async Task StartPreviewAsync()
     {
+        if (_disposed) return;
         await StopPreviewAsync().ConfigureAwait(true);
 
         if (SelectedCamera is null) return;
@@ -491,7 +492,7 @@ public partial class MainViewModel : ViewModelBase
 
             Dispatcher.UIThread.Post(() =>
             {
-                if (generation != Interlocked.Read(ref _previewDecodeGeneration))
+                if (_disposed || generation != Interlocked.Read(ref _previewDecodeGeneration))
                 {
                     decoded.Dispose();
                     return;
@@ -763,6 +764,54 @@ public partial class MainViewModel : ViewModelBase
         {
             WeakReferenceMessenger.Default.Send(new ShowLibrariesMessage());
         }
+    }
+
+    #endregion
+
+    #region 生命周期
+
+    /// <summary>是否已释放；释放后不再启动预览或接受后台解码帧。</summary>
+    private bool _disposed;
+
+    /// <summary>窗口关闭 / 应用退出时释放预览会话、定时器与已解码位图。</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        StopPreviewTimer();
+
+        var cts = _previewCts;
+        _previewCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (Exception ex) { _logger.LogDebug(ex, "释放预览令牌时发生异常（通常已释放）"); }
+            cts.Dispose();
+        }
+
+        var session = _previewSession;
+        _previewSession = null;
+        if (session is not null)
+        {
+            try { session.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            catch (Exception ex) { _logger.LogDebug(ex, "释放预览会话时发生异常"); }
+        }
+
+        // 采集线程已停，此时归还残留帧是安全的。
+        var pending = Interlocked.Exchange(ref _latestFrame, null);
+        pending?.Dispose();
+
+        var preview = PreviewImage;
+        PreviewImage = null;
+        preview?.Dispose();
+
+        var captures = Captures.ToList();
+        Captures.Clear();
+        foreach (var item in captures)
+            item.Image?.Dispose();
+
+        OnPropertyChanged(nameof(HasCapturedImage));
     }
 
     #endregion

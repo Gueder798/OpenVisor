@@ -19,6 +19,9 @@ public partial class App : Application
     /// </summary>
     public static IServiceCollection Services { get; private set; } = null!;
 
+    /// <summary>应用级依赖注入容器，桌面生命周期退出时统一释放单例资源。</summary>
+    private ServiceProvider? _serviceProvider;
+
     /// <summary>
     /// 加载应用的 XAML 资源（由 Avalonia 生成器调用）。
     /// </summary>
@@ -34,13 +37,15 @@ public partial class App : Application
     {
         Services = new ServiceCollection();
         Services = ServiceCollectionExtensions.AddAppServices(Services);
-        var provider = Services.BuildServiceProvider();
+        _serviceProvider = Services.BuildServiceProvider();
+        var provider = _serviceProvider;
         var logger = provider.GetRequiredService<ILogger<App>>();
         logger.LogInformation("依赖注入容器已构建，开始创建主窗口");
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = provider.GetService<MainWindow>();
+            desktop.Exit += (_, _) => DisposeServices();
             logger.LogInformation("主窗口已创建：{MainWindow}", desktop.MainWindow?.GetType().Name ?? "null");
         }
         else
@@ -50,5 +55,13 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>释放依赖注入容器中的单例资源（幂等）。</summary>
+    private void DisposeServices()
+    {
+        var provider = _serviceProvider;
+        _serviceProvider = null;
+        provider?.Dispose();
     }
 }

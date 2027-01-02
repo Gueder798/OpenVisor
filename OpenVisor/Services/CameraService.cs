@@ -14,7 +14,7 @@ namespace OpenVisor.Services;
 /// <summary>
 /// 基于 FlashCap 的摄像头服务实现：负责设备枚举、单帧拍照与实时预览会话管理。
 /// </summary>
-public sealed class CameraService : ICameraService
+public sealed class CameraService : ICameraService, IDisposable
 {
     private readonly ILogger<CameraService> _logger;
     private readonly ConcurrentDictionary<string, CaptureDeviceDescriptor> _descriptors = new();
@@ -222,6 +222,9 @@ public sealed class CameraService : ICameraService
             _descriptors.Clear();
         return ValueTask.CompletedTask;
     }
+
+    /// <summary>同步释放入口，供依赖注入容器在应用退出时调用。</summary>
+    public void Dispose() => DisposeAsync().GetAwaiter().GetResult();
 
     /// <summary>
     /// 采集线程与拍照线程之间的最新全幅原始帧槽位：只保留一帧，取走即清空。
