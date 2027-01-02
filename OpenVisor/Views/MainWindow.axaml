@@ -277,8 +277,8 @@
 
                     <Rectangle Width="1" Fill="{DynamicResource SystemControlForegroundBaseLowBrush}" VerticalAlignment="Stretch" Margin="4,0"/>
 
-                    <!-- ★ 颜色选择区 -->
-                    <UniformGrid Columns="4" Rows="3" ColumnSpacing="2" RowSpacing="2">
+                    <!-- ★ 颜色选择区：行列间距统一为 Fluent 4px 栅格，与左侧粗细栏的 4px 间距对齐 -->
+                    <UniformGrid Columns="4" Rows="3" ColumnSpacing="4" RowSpacing="4">
                         <UniformGrid.Styles>
                             <Style Selector="RadioButton.color">
                                 <Setter Property="Width" Value="48"/>
