@@ -257,7 +257,7 @@
                                 </Setter>
                             </Style>
                             <Style Selector="RadioButton.thickness:pointerover /template/ Border">
-                                <Setter Property="Background" Value="#22FFFFFF"/>
+                                <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListLowBrush}"/>
                             </Style>
                             <Style Selector="RadioButton.thickness:checked /template/ Border">
                                 <Setter Property="BorderBrush" Value="{DynamicResource SystemControlHighlightAccentBrush}"/>
